@@ -20,5 +20,14 @@ namespace AdoNetCore.AseClient.Tests.Integration
                 Assert.IsTrue(connection.State == ConnectionState.Open, "Connection state should be Open after calling Open()");
             }
         }
+
+        [Test]
+        public void Login_Failure()
+        {
+            using (var connection = new AseConnection(_connectionStrings["badpass"]))
+            {
+                Assert.Throws<AseException>(() => connection.Open());
+            }
+        }
     }
 }
