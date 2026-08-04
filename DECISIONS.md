@@ -405,3 +405,97 @@ Suite completa verificada en verde: 1208 unitarios + 12 de integración relacion
 (1 test preexistente correctamente omitido por la colisión documentada arriba), sin regresión.
 
 Versión bumpeada a `9.0.1` (pendiente de publicar al momento de escribir esto).
+
+## `Dispose()` cerraba el socket sin logout TDS — ASE logueaba desconexiones "sucias" (2026-08-04)
+
+Reportado por el usuario: una DBA pasó logs de ASE (ambientes Testing y `a-server`, el server de
+`a consumer project`) con líneas repetidas tipo:
+
+```
+kernel  Cannot read, host process disconnected: a-server a-scope 8488 spid: 204
+```
+
+`a-scope`/`scope-a`/`scope-b`/`scope-c` son justo los nombres de conexión con scope que usa
+`a consumer project` (ver su propio `CLAUDE.md`, `Conexiones.GetAseContext<T>("CONEXION_NOMBRE", "scope")`) — el
+patrón correlaciona directo con conexiones abiertas por este driver.
+
+### Diagnóstico
+
+`Internal/InternalConnection.cs` — `Dispose()` era:
+
+```csharp
+public void Dispose()
+{
+    if (IsDisposed) return;
+    IsDisposed = true;
+    _networkStream.Dispose();
+}
+```
+
+Cierra el socket TCP directo, sin avisarle a ASE. El protocolo TDS define justo esto — `TDS_BUF_LOGOUT`
+(`Enum/BufferType.cs`, valor 13) y `TDS_LOGOUT` (`Enum/TokenType.cs`, valor `0x71`) — pero ninguno de
+los dos se usaba en ningún lado del código (`grep` de ambos sobre todo `src/`, cero resultados fuera de
+su propia declaración). ASE, al ver el socket cortado sin el paquete de logout, lo loguea como
+desconexión anómala a nivel kernel — exactamente el mensaje que reportó la DBA.
+
+Esto pasa en **todo** punto donde el driver realmente cierra una conexión (no cuando solo la devuelve
+al pool): `ConnectionPool.RemoveConnection`/`RemoveAndReplace` (conexión doomed, `ConnectionLifetime`
+o `ConnectionIdleTimeout` vencidos), `Clear()`/`ClearPool` (conexiones de generación vieja), y
+cualquier conexión sin pooling al cerrarse. No es un bug nuevo de este fork — viene de la base del
+driver original —, pero el **idle sweep proactivo** agregado el 2026-07-31 (ver sección de arriba)
+hace que el pool cierre conexiones idle mucho más seguido que antes (antes, sin barrido proactivo, en
+la práctica casi no pasaba), así que probablemente hizo mucho más frecuente/visible algo que ya venía
+de antes.
+
+### Fix
+
+`Packet/LogoutPacket.cs` (nuevo) — mismo patrón que `AttentionPacket.cs` (ya usado para `Cancel()`):
+paquete de cuerpo vacío, `Type => BufferType.TDS_BUF_LOGOUT`, `Status => BufferStatus.TDS_BUFSTAT_EOM`.
+Un `IPacket` con `Write` vacío hace que `TokenSendStream.Flush()` mande solo el header de 8 bytes con
+ese `Type` — es la forma en que ya se envían los paquetes "sin cuerpo" en este driver (`AttentionPacket`
+es el precedente exacto).
+
+`InternalConnection.Dispose()` ahora manda ese paquete antes de cerrar el stream:
+
+```csharp
+if (!IsDoomed)
+{
+    try { SendPacket(new LogoutPacket()); }
+    catch { /* ignored -- el socket se cierra abajo igual */ }
+}
+_networkStream.Dispose();
+```
+
+Best-effort a propósito: si la conexión ya está `IsDoomed` (socket roto de antes) no tiene sentido
+intentar mandar nada; si el envío en sí falla, se ignora y se cierra igual — `Dispose()` nunca debe
+tirar. `SendPacket` no exige ningún estado particular de la conexión (a diferencia de `Cancel()`, que sí
+chequea `Active` vía `TrySetState`) — no hace falta gatear el envío por estado.
+
+No se espera ninguna respuesta del servidor después de mandar el logout (ASE cierra de su lado al
+recibirlo) — coherente con que ningún otro punto del código intente leer después de un `TDS_BUF_ATTN`
+tampoco sin una `ReceiveTokens` explícita aparte.
+
+### Tests
+
+Sin test nuevo dedicado (no hay forma de verificar desde el lado del cliente que ASE efectivamente
+logueó un logout "limpio" en vez de uno "sucio" — esa distinción vive del lado del servidor, fuera de
+lo que este driver puede observar). Verificado indirectamente: los tests existentes que ya ejercitan
+`Dispose()` sobre conexiones reales siguen en verde, lo cual confirma que `SendPacket(new
+LogoutPacket())` no tira ninguna excepción contra ASE real y no rompe el cierre posterior del socket:
+
+- `test/AdoNetCore.AseClient.Tests/Integration/AseConnectionPoolManagerTests.cs` (real, contra ASE) —
+  8/8 tests en verde, incluidos `ClearPool_ClosesIdlePooledConnection`,
+  `ClearPools_ClosesIdlePooledConnectionsAcrossAllPools`,
+  `ClearPool_ConnectionInUseWhenCleared_IsClosedInsteadOfPooled_OnceReleased` (los tres pasan por
+  `RemoveConnection`→`Dispose()`, el código tocado).
+- `test/AdoNetCore.AseClient.Tests/Unit/ConnectionPoolTests.cs` — 29/29 en verde (mocks, sin ASE real,
+  no ejercitan el envío real del paquete pero confirman que la lógica de pool alrededor no cambió).
+- `test/AdoNetCore.AseClient.Tests/Integration/ConnectionTests.cs` — 3/4 en verde; la falla
+  (`UserCertificateValidationCallback_ShouldWork`) es una `KeyNotFoundException` por falta de
+  `TlsHostname` en el `DatabaseLoginDetails.json` local, un gap de configuración del entorno de test
+  preexistente y sin relación con este cambio (no toca TLS).
+- Instancia ASE local levantada a propósito para esta verificación (estaba caída) — requirió una
+  consola elevada (mismo gotcha ya documentado en `EntityFrameworkCore.Ase`: `DESKTOP.log` con
+  permisos que bloquean incluso `icacls` desde una sesión no elevada).
+
+Versión bumpeada a `9.0.2`.

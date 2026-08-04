@@ -707,6 +707,25 @@ SET FMTONLY OFF";
             }
 
             IsDisposed = true;
+
+            // Tell the server this is a clean logout instead of just dropping the socket. Without
+            // this, ASE logs "Cannot read, host process disconnected" for every connection this
+            // driver ever actually closes (idle/lifetime eviction in ConnectionPool, ClearPool,
+            // non-pooled Close) -- TDS_BUF_LOGOUT was declared in BufferType but never sent anywhere.
+            // Best-effort: if the connection is already doomed (broken socket) or the send itself
+            // fails, there's nothing more to do here but close it anyway below.
+            if (!IsDoomed)
+            {
+                try
+                {
+                    SendPacket(new LogoutPacket());
+                }
+                catch
+                {
+                    // ignored -- the socket gets closed regardless of whether the logout send succeeded
+                }
+            }
+
             _networkStream.Dispose();
         }
 
