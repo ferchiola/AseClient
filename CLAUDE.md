@@ -2,6 +2,20 @@
 
 Contexto e instrucciones para Claude Code en este proyecto.
 
+## Confidencialidad — este repo es público
+
+**Regla permanente (pedido explícito, 2026-11-30): nada de información de proyectos/clientes
+consumidores puede quedar en el repo de GitHub** (`github.com/ferchiola/AseClient`, público) — ni en
+código, ni en comentarios, ni en `DECISIONS.md`, ni en mensajes de commit. Pasó acá (dos veces: nombre
+de proyecto cliente, un hostname real, los nombres de scope de conexión que usa, y hasta el nombre de
+pila de una persona de networking del cliente — todo detectado y reescrito del historial el
+2026-11-30) y en otros repos públicos del mismo contenedor de proyectos
+(`EntityFrameworkCore.Ase`, `SQLProxy`). Antes de commitear, repasar el diff buscando nombres de
+proyectos/clientes reales (la lista de candidatos está en `projects/` del `CLAUDE.md` raíz del
+contenedor, no acá) — si hace falta documentar el motivo de un cambio, usar términos genéricos ("un
+proyecto consumidor reportó...", "un cliente real"). Si un nombre real ya quedó pusheado, avisar al
+usuario y preguntar antes de reescribir+forzar el historial (destructivo sobre un repo compartido).
+
 ## Descripción
 
 Fork de [DataAction/AdoNetCore.AseClient](https://github.com/DataAction/AdoNetCore.AseClient) (driver
