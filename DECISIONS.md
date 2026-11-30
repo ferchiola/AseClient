@@ -408,16 +408,16 @@ Versión bumpeada a `9.0.1` (pendiente de publicar al momento de escribir esto).
 
 ## `Dispose()` cerraba el socket sin logout TDS — ASE logueaba desconexiones "sucias" (2026-08-04)
 
-Reportado por el usuario: una DBA pasó logs de ASE (ambientes Testing y `a-server`, el server de
-`a consumer project`) con líneas repetidas tipo:
+Reportado por el usuario: una DBA de un proyecto consumidor pasó logs de ASE (ambiente Testing) con
+líneas repetidas tipo:
 
 ```
-kernel  Cannot read, host process disconnected: a-server a-scope 8488 spid: 204
+kernel  Cannot read, host process disconnected: <servidor> <scope> 8488 spid: 204
 ```
 
-`a-scope`/`scope-a`/`scope-b`/`scope-c` son justo los nombres de conexión con scope que usa
-`a consumer project` (ver su propio `CLAUDE.md`, `Conexiones.GetAseContext<T>("CONEXION_NOMBRE", "scope")`) — el
-patrón correlaciona directo con conexiones abiertas por este driver.
+El nombre de conexión con scope que aparecía ahí coincidía justo con uno de los que usa ese proyecto
+(ver `Conexiones.GetAseContext<T>("CONEXION_NOMBRE", "scope")` en su propio `CLAUDE.md`) — el patrón
+correlaciona directo con conexiones abiertas por este driver.
 
 ### Diagnóstico
 
